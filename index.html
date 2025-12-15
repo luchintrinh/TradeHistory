@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Trades + Equity Curve</title>
+
+  <!-- Chart.js UMD (dùng global window.Chart) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+  <style>
+    :root {
+      --bg-main: #05060a;
+      --bg-card: #111319;
+      --bg-header: #111319;
+      --bg-row-hover: #181b24;
+      --border-subtle: #262a35;
+      --text-main: #f5f5f7;
+      --text-muted: #a0a4b8;
+      --accent: #2f7dff;
+      --buy: #1fb36a;
+      --sell: #e14b4b;
+      --win: #1fb36a;
+      --loss: #e14b4b;
+      --pill-bg: #1b1f2a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+      background: radial-gradient(circle at top, #151829 0, #05060a 55%);
+      color: var(--text-main);
+    }
+    .page { max-width: 1200px; margin: 0 auto; }
+    /* Balance card */
+    .balance-card {
+      background: linear-gradient(180deg, rgba(17,17,23,0.95), rgba(13,13,18,0.98));
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 18px;
+      box-shadow: 0 18px 45px rgba(0,0,0,0.45);
+      border: 1px solid #161925;
+      position: relative;
+    }
+    .balance-header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:8px; }
+    .balance-title { font-size:18px; font-weight:600; color:var(--text-main); }
+    .balance-stats { display:flex; gap:18px; align-items:center; color:var(--text-muted); font-size:13px; }
+    .stat { display:flex; flex-direction:column; align-items:center; }
+    .stat b { color:#d7ff57; font-size:16px; font-weight:700; }
+    .balance-canvas-wrap { height:220px; width:100%; border-radius:12px; overflow:hidden; position:relative; padding:8px; background: linear-gradient(180deg, rgba(10,10,12,0.06), rgba(5,5,7,0.02)); }
+
+    /* table card (keeps original styles) */
+    .card { background: var(--bg-card); border-radius: 16px; padding: 20px 20px 16px; box-shadow: 0 18px 45px rgba(0,0,0,0.45); border: 1px solid #161925; }
+    .card-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; gap:12px; }
+    .card-title { font-size:18px; font-weight:600; letter-spacing:0.04em; }
+    .tabs { display:inline-flex; padding:2px; border-radius:999px; background:#05060a; border:1px solid var(--border-subtle); }
+    .tab-btn { border:none; outline:none; background:transparent; color:var(--text-muted); font-size:13px; padding:6px 16px; border-radius:999px; cursor:pointer; display:flex; align-items:center; gap:6px; transition: background .18s, color .18s; }
+    .tab-btn span.badge { font-size:11px; min-width:20px; padding:0 6px; border-radius:999px; background:#151829; color:var(--text-muted); text-align:center; }
+    .tab-btn.is-active { background:var(--accent); color:#fff; }
+    .table-wrapper { border-radius:12px; border:1px solid var(--border-subtle); background:var(--bg-header); overflow:hidden; }
+    .table-scroll { overflow-x:auto; }
+    table { width:100%; border-collapse:collapse; min-width:900px; }
+    th, td { padding:10px 14px; font-size:12px; text-align:left; white-space:nowrap; }
+    th { font-weight:500; text-transform:uppercase; letter-spacing:0.08em; font-size:11px; color:var(--text-muted); border-bottom:1px solid var(--border-subtle); }
+    tbody tr { border-bottom:1px solid #161925; } tbody tr:last-child { border-bottom:none; } tbody tr:hover { background:var(--bg-row-hover); }
+    .text-right { text-align:right; }
+    .id-link { color:var(--text-main); text-decoration:none; font-weight:500; } .id-link:hover { color:var(--accent); }
+    .pill { display:inline-flex; align-items:center; justify-content:center; padding:2px 10px; border-radius:999px; font-size:11px; font-weight:500; background:var(--pill-bg); border:1px solid transparent; }
+    .pill--side-buy { border-color:rgba(31,179,106,0.3); background:rgba(31,179,106,0.1); color:var(--buy); }
+    .pill--side-sell { border-color:rgba(225,75,75,0.35); background:rgba(225,75,75,0.08); color:var(--sell); }
+    .status-pill { display:inline-flex; align-items:center; gap:4px; padding:2px 10px; border-radius:999px; font-size:11px; font-weight:500; border:1px solid transparent; }
+    .status-pill--win { border-color:rgba(31,179,106,0.35); background:rgba(31,179,106,0.08); color:var(--win); }
+    .status-pill--loss { border-color:rgba(225,75,75,0.35); background:rgba(225,75,75,0.08); color:var(--loss); }
+    .pnl-positive { color:var(--win); font-weight:600; } .pnl-negative { color:var(--loss); font-weight:600; } .pnl-zero { color:var(--text-muted); font-weight:500; }
+
+    @media (max-width:768px) {
+      body { padding:16px; }
+      .card { padding:16px 12px; }
+      th, td { padding:8px 10px; }
+      .balance-canvas-wrap { height:160px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <!-- Balance chart -->
+    <div class="balance-card card" id="balance-card">
+      <div class="balance-header">
+        <div class="balance-title">Account Balance</div>
+        <div style="display:flex;align-items:center;gap:12px">
+          <div class="balance-stats">
+            <div class="stat"><small style="color:var(--text-muted)">Current P&amp;L</small><b id="current-pnl">$0.00</b></div>
+            <div class="stat"><small style="color:var(--text-muted)">Equity</small><b id="equity-val">$0.00</b></div>
+            <div class="stat"><small style="color:var(--text-muted)">Closed Balance</small><b id="closed-balance-val">$0.00</b></div>
+          </div>
+          <select id="chart-range" style="background:#11131a;color:#fff;border:1px solid #23252b;padding:6px;border-radius:8px;">
+            <option value="all">All</option>
+            <option value="30">30 days</option>
+            <option value="7">7 days</option>
+          </select>
+        </div>
+      </div>
+      <div class="balance-canvas-wrap">
+        <canvas id="equityChart"></canvas>
+      </div>
+    </div>
+
+    <!-- Trades table -->
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">Trades</div>
+        <div class="tabs">
+          <button class="tab-btn is-active" data-filter="closed">Closed <span class="badge" id="closed-count">0</span></button>
+          <button class="tab-btn" data-filter="open">Open <span class="badge" id="open-count">0</span></button>
+        </div>
+      </div>
+      <div class="table-wrapper">
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th><th>Symbol</th><th>Side</th><th>Open Date</th><th>Close Date</th>
+                <th class="text-right">Entry</th><th class="text-right">Exit</th><th class="text-right">Qty</th>
+                <th class="text-right">Fee</th><th class="text-right">Swap</th><th class="text-right">P&amp;L</th><th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="trades-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Module script: Firebase (ESM) + app logic -->
+  <script type="module">
+    // --- Firebase imports (ESM modular v11) ---
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
+    import {
+      getFirestore,
+      collection,
+      query,
+      orderBy,
+      getDocs,
+      doc,
+      onSnapshot
+    } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+
+    // --- Thay firebaseConfig bằng config của bạn ---
+    const firebaseConfig = {
+      apiKey: "AIzaSyCSwSwv87Jv5PSVTHz9ONY-tci0YSDy9rU",
+      authDomain: "test-55c44.firebaseapp.com",
+      databaseURL: "https://test-55c44-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "test-55c44",
+      storageBucket: "test-55c44.firebasestorage.app",
+      messagingSenderId: "864554572511",
+      appId: "1:864554572511:web:2788b4df141f3fa932e76a",
+      measurementId: "G-X8LVT7S03D"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+
+    // UI refs
+    const tbody = document.getElementById("trades-body");
+    const tabButtons = document.querySelectorAll(".tab-btn");
+    const closedBadge = document.getElementById("closed-count");
+    const openBadge = document.getElementById("open-count");
+    const pnlEl = document.getElementById("current-pnl");
+    const equityEl = document.getElementById("equity-val");
+    const closedBalanceEl = document.getElementById("closed-balance-val");
+    const chartRange = document.getElementById("chart-range");
+    const equityCtx = document.getElementById("equityChart").getContext("2d");
+
+    let trades = [];
+    let currentFilter = "closed";
+    let equityChart = null;
+    let equitySeries = [];
+    let rawEquityPoints = []; // lưu dữ liệu gốc từ Firestore (chưa trừ phí)
+
+    // Helpers
+    function tsToDate(ts) {
+      if (!ts) return null;
+      if (typeof ts.toDate === "function") return ts.toDate();
+      if (typeof ts === "string") return new Date(ts);
+      if (ts instanceof Date) return ts;
+      return null;
+    }
+
+    function formatDate(ts) {
+      const d = tsToDate(ts);
+      if (!d) return "-";
+      // New York timezone display
+      const opts = { timeZone: "America/New_York", hour12: false };
+      const datePart = new Intl.DateTimeFormat('en-GB', { ...opts, day:'2-digit', month:'2-digit', year:'numeric' }).formatToParts(d);
+      const dd = datePart.find(p=>p.type==='day').value;
+      const mm = datePart.find(p=>p.type==='month').value;
+      const yy = ("" + d.getFullYear()).slice(-2);
+      const hh = new Intl.DateTimeFormat('en-GB', { ...opts, hour:'2-digit' }).format(d);
+      const mi = new Intl.DateTimeFormat('en-GB', { ...opts, minute:'2-digit' }).format(d);
+      return `${dd}.${mm}.${yy} ${hh}:${mi}`;
+    }
+
+    function formatNumber(v, decimals = 2) {
+      if (v === null || v === undefined) return "-";
+      const num = Number(v);
+      if (Number.isNaN(num)) return "-";
+      return num.toFixed(decimals);
+    }
+
+    // Table rendering
+    function renderTable() {
+      tbody.innerHTML = "";
+      const filtered = trades.filter(t => currentFilter === "all" ? true : t.state === currentFilter);
+      for (const t of filtered) {
+        const tr = document.createElement("tr");
+
+        const idTd = document.createElement("td");
+        const idLink = document.createElement("a");
+        idLink.href = "#";
+        idLink.textContent = t.ticket;
+        idLink.className = "id-link";
+        idTd.appendChild(idLink);
+        tr.appendChild(idTd);
+
+        const symbolTd = document.createElement("td"); symbolTd.textContent = t.symbol || ""; tr.appendChild(symbolTd);
+
+        const sideTd = document.createElement("td");
+        const sideSpan = document.createElement("span");
+        sideSpan.classList.add("pill");
+        if (t.side === "Buy") { sideSpan.classList.add("pill--side-buy"); sideSpan.textContent = "Buy"; }
+        else { sideSpan.classList.add("pill--side-sell"); sideSpan.textContent = "Sell"; }
+        sideTd.appendChild(sideSpan); tr.appendChild(sideTd);
+
+        const openTd = document.createElement("td"); openTd.textContent = formatDate(t.open_date); tr.appendChild(openTd);
+        const closeTd = document.createElement("td"); closeTd.textContent = t.close_date ? formatDate(t.close_date) : "-"; tr.appendChild(closeTd);
+
+        const entryTd = document.createElement("td"); entryTd.className = "text-right"; entryTd.textContent = formatNumber(t.entry,5); tr.appendChild(entryTd);
+        const exitTd = document.createElement("td"); exitTd.className = "text-right"; exitTd.textContent = t.exit ? formatNumber(t.exit,5) : "-"; tr.appendChild(exitTd);
+
+        const qtyTd = document.createElement("td"); qtyTd.className = "text-right"; qtyTd.textContent = formatNumber(t.qty,2); tr.appendChild(qtyTd);
+        const feeTd = document.createElement("td"); feeTd.className = "text-right"; feeTd.textContent = formatNumber(t.fee,2); tr.appendChild(feeTd);
+        const swapTd = document.createElement("td"); swapTd.className = "text-right"; swapTd.textContent = formatNumber(t.swap,2); tr.appendChild(swapTd);
+
+        const plTd = document.createElement("td"); plTd.className = "text-right";
+        const pl = Number(t.pl || 0);
+        if (pl > 0) plTd.classList.add("pnl-positive");
+        else if (pl < 0) plTd.classList.add("pnl-negative");
+        else plTd.classList.add("pnl-zero");
+        plTd.textContent = `${formatNumber(pl,2)} USD`; tr.appendChild(plTd);
+
+        const statusTd = document.createElement("td"); const statusSpan = document.createElement("span"); statusSpan.classList.add("status-pill");
+        if (t.state === "open") { statusSpan.classList.add("status-pill--win"); statusSpan.innerHTML = '<span class="arrow">⏳</span> Open'; }
+        else if (t.status === "Win") { statusSpan.classList.add("status-pill--win"); statusSpan.innerHTML = '<span class="arrow">↑</span> Win'; }
+        else if (t.status === "Loss") { statusSpan.classList.add("status-pill--loss"); statusSpan.innerHTML = '<span class="arrow">↓</span> Loss'; }
+        else { statusSpan.classList.add("status-pill--loss"); statusSpan.textContent = t.status || "BE"; }
+        statusTd.appendChild(statusSpan); tr.appendChild(statusTd);
+
+        tbody.appendChild(tr);
+      }
+    }
+
+    function updateBadges() {
+      const closed = trades.filter(t => t.state === "closed").length;
+      const open = trades.filter(t => t.state === "open").length;
+      closedBadge.textContent = closed;
+      openBadge.textContent = open;
+    }
+
+    tabButtons.forEach(btn => {
+      btn.addEventListener("click", () => {
+        tabButtons.forEach(b => b.classList.remove("is-active"));
+        btn.classList.add("is-active");
+        currentFilter = btn.dataset.filter;
+        renderTable();
+      });
+    });
+
+    // Load trades (one-time)
+    async function loadTrades() {
+      try {
+        const q = query(collection(db, "test"), orderBy("open_date", "desc"));
+        const snap = await getDocs(q);
+        trades = snap.docs.map(d => d.data());
+        updateBadges();
+        renderTable();
+
+        // After trades loaded, if we already have raw equity points, re-normalize to include fees
+        if (rawEquityPoints.length) {
+          equitySeries = normalizePointsFromRaw(rawEquityPoints);
+          updateHeaderStats(equitySeries);
+          buildOrUpdateEquityChart(equitySeries);
+        }
+      } catch (err) {
+        console.error("Lỗi load trades:", err);
+      }
+    }
+
+    // Chart helpers & safe Chart constructor resolution
+    function getChartConstructor() {
+      if (typeof window.Chart === 'function') return window.Chart;
+      if (window.Chart && typeof window.Chart.Chart === 'function') return window.Chart.Chart;
+      if (typeof Chart === 'function') return Chart;
+      if (typeof Chart?.Chart === 'function') return Chart.Chart;
+      return null;
+    }
+
+    function createGradient(ctx, chartArea) {
+      const g = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom || 220);
+      g.addColorStop(0, 'rgba(215,255,87,0.14)');
+      g.addColorStop(0.6, 'rgba(60,60,70,0.06)');
+      g.addColorStop(1, 'rgba(20,20,25,0.02)');
+      return g;
+    }
+
+    function buildOrUpdateEquityChart(points) {
+      const ChartCtor = getChartConstructor();
+      if (!ChartCtor) {
+        console.error("Chart constructor not found. Make sure Chart.js UMD loaded.");
+        return;
+      }
+
+      const labels = points.map(p => {
+        const d = p.time instanceof Date ? p.time : new Date(p.time);
+        return d.toLocaleDateString('en-GB', { timeZone: 'America/New_York' });
+      });
+      const data = points.map(p => p.balance);
+
+      if (!equityChart) {
+        equityChart = new ChartCtor(equityCtx, {
+          type: 'line',
+          data: {
+            labels,
+            datasets: [{
+              label: 'Balance',
+              data,
+              fill: true,
+              borderColor: '#d7ff57',
+              borderWidth: 2.4,
+              pointRadius: 0,
+              tension: 0.36,
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: { legend: { display: false } },
+            scales: {
+              x: { display: false },
+              y: {
+                display: true,
+                grid: { color: 'rgba(255,255,255,0.03)' },
+                ticks: { callback: function(value) {
+                  if (Math.abs(value) >= 1000) return '$' + (value/1000).toFixed(1) + 'K';
+                  return '$' + value;
+                } }
+              }
+            },
+            layout: { padding: { top: 6, bottom: 6 } },
+            animation: { duration: 400 }
+          },
+          plugins: [{
+            id: 'applyGradientBG',
+            afterLayout(chartInstance) {
+              const chartArea = chartInstance.chartArea;
+              if (!chartArea) return;
+              const grad = createGradient(chartInstance.ctx, chartArea);
+              chartInstance.data.datasets[0].backgroundColor = grad;
+            }
+          }]
+        });
+      } else {
+        equityChart.data.labels = labels;
+        equityChart.data.datasets[0].data = data;
+        equityChart.update();
+      }
+    }
+
+    // --- NEW: cumulative fees calculation ---
+    function cumulativeFeesUpTo(time) {
+      const tms = time instanceof Date ? time.getTime() : new Date(time).getTime();
+      let total = 0;
+      for (const tr of trades) {
+        // consider fees/swaps applied at close_date
+        if (!tr.close_date) continue;
+        const close = tsToDate(tr.close_date);
+        if (!close) continue;
+        if (close.getTime() <= tms) {
+          total += Number(tr.fee || 0) + Number(tr.swap || 0);
+        }
+      }
+      return total;
+    }
+
+    // Normalize raw Firestore points and subtract cumulative fees up to each point
+    function normalizePointsFromRaw(raw) {
+      const pts = raw ?? [];
+      const arr = pts.map(p => {
+        let time = p.time;
+        if (time && typeof time.toDate === 'function') time = time.toDate();
+        else if (typeof time === 'string') time = new Date(time);
+        else if (!(time instanceof Date)) time = new Date();
+        return { time, balance: Number(p.balance) };
+      }).sort((a,b)=> new Date(a.time) - new Date(b.time));
+
+      // Subtract cumulative fees from balance at each timestamp
+      const adjusted = arr.map(pt => {
+        const fees = cumulativeFeesUpTo(pt.time);
+        return { time: pt.time, balance: Number(pt.balance) + fees };
+      });
+      return adjusted;
+    }
+
+    function updateHeaderStats(points) {
+      const last = points.length ? points[points.length-1] : null;
+      closedBalanceEl.textContent = last ? `$${last.balance.toFixed(2)}` : '$0.00';
+      equityEl.textContent = last ? `$${last.balance.toFixed(2)}` : '$0.00';
+      pnlEl.textContent = '$0.00';
+    }
+
+    // Listen realtime to balance_timeseries/latest
+    const balanceDocRef = doc(db, "balance_timeseries", "latest");
+    onSnapshot(balanceDocRef, snap => {
+      if (!snap.exists()) {
+        console.warn("No balance_timeseries/latest found yet.");
+        return;
+      }
+      const data = snap.data();
+      // keep raw points so we can re-normalize after trades load/update
+      rawEquityPoints = (data?.points ?? data?.data ?? []).map(p => ({ time: p.time, balance: p.balance }));
+      equitySeries = normalizePointsFromRaw(rawEquityPoints);
+      updateHeaderStats(equitySeries);
+      buildOrUpdateEquityChart(equitySeries);
+    }, err => {
+      console.error("Balance snapshot error:", err);
+    });
+
+    // Chart range filter
+    chartRange.addEventListener('change', () => {
+      const v = chartRange.value;
+      if (v === 'all') { buildOrUpdateEquityChart(equitySeries); return; }
+      const days = parseInt(v,10);
+      const cutoff = Date.now() - days*24*60*60*1000;
+      const sliced = equitySeries.filter(p => new Date(p.time).getTime() >= cutoff);
+      buildOrUpdateEquityChart(sliced.length ? sliced : equitySeries);
+    });
+
+    // initial load trades
+    loadTrades();
+
+  </script>
+</body>
+</html>
